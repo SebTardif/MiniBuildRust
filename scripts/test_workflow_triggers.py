@@ -52,7 +52,7 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIn("id-token: write", publish)
         self.assertIn("persist-credentials: false", publish)
         self.assertIn(
-            "rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5",
+            "rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6",
             publish,
         )
         self.assertIn("cargo publish --dry-run --locked", publish)
@@ -116,7 +116,7 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIn("github-actions[bot]", approve)
         self.assertIn("autorelease: pending", approve)
         self.assertNotIn("dependabot[bot]", approve)
-        self.assertIn("actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2", approve)
+        self.assertIn("actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0", approve)
         self.assertIn("secrets.GITHUB_TOKEN", approve)
         self.assertIn("steps.app-token.outputs.token", approve)
         self.assertIn("permission-workflows: write", approve)
@@ -127,7 +127,7 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertNotIn("github.actor == 'dependabot[bot]'", dependabot)
         self.assertNotIn("actions/checkout", dependabot)
         self.assertIn("version-update:semver-major", dependabot)
-        self.assertIn("actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2", dependabot)
+        self.assertIn("actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0", dependabot)
         self.assertIn('GH_TOKEN="$APP_TOKEN" gh pr merge --auto --squash', dependabot)
         self.assertIn("permission-workflows: write", dependabot)
         ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
@@ -144,7 +144,7 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIn("bash scripts/publish-homebrew-formula.sh", homebrew)
         self.assertIn("secrets.HOMEBREW_TAP_KEY", homebrew)
         release_please = release.split("publish-crate:", 1)[0]
-        self.assertIn("actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2", release_please)
+        self.assertIn("actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0", release_please)
         self.assertIn("token: ${{ steps.app-token.outputs.token }}", release_please)
         self.assertIn("permission-workflows: write", release_please)
         self.assertNotIn("cargo-dist", release)
