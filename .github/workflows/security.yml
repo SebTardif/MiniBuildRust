@@ -1,6 +1,11 @@
 name: Security Audit
 
 on:
+  # CodeQL's configuration check requires a push trigger so the
+  # default branch shows on the Security tab. This workflow does
+  # not compile the crate.
+  push:
+    branches: [master]
   pull_request:
   merge_group:
   schedule:
