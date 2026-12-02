@@ -57,7 +57,6 @@ pub struct BuildFile {
 ///   phony true
 ///
 /// rule compile
-///   deps []
 ///   inputs src/main.c src/util.c
 ///   outputs build/main.o build/util.o
 ///   env EXTRA = -DDEBUG
@@ -312,7 +311,7 @@ fn wrap_include_error(line_num: usize, spec: &str, from_file: &str, err: String)
         }
     }
     if err.starts_with("cannot include ") {
-        format!("line {line_num}: {err}")
+        format!("line {line_num}: {err} (included from {from_file})")
     } else {
         format!("line {line_num}: cannot include '{spec}': {err}")
     }
@@ -722,6 +721,8 @@ rule link
         assert!(err.contains("line 3"), "got: {err}");
         assert!(err.contains("vanished.mb"), "got: {err}");
         assert!(err.contains("cannot include 'vanished.mb'"), "got: {err}");
+        assert!(err.contains("parent.mb"), "got: {err}");
+        assert!(err.contains("included from"), "got: {err}");
         let _ = fs::remove_dir_all(&dir);
     }
 
