@@ -12,7 +12,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 LABEL_DEFAULTS: dict[str, tuple[str, str]] = {
     'ci-scheduled-failure': ('B60205', 'Scheduled CI failure'),
@@ -464,7 +464,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.today:
         today = date.fromisoformat(args.today)
     else:
-        today = datetime.now(datetime.UTC).date()
+        today = datetime.now(timezone.utc).date()
     labels = args.label or ['ci-scheduled-failure']
     assignee = normalize_assignee(args.assignee or '')
 

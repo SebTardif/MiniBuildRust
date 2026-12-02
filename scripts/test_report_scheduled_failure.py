@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -220,6 +222,36 @@ class ReportScheduledFailureTests(unittest.TestCase):
         payload = json.loads(dry.stdout.strip().splitlines()[-2])
         self.assertEqual(payload['action'], 'create')
         self.assertEqual(payload['day_count'], 1)
+
+    def test_omitted_today_all_success_dry_run(self) -> None:
+        """Workflow shape: no --today, so main() must read the clock."""
+        mod = load_reporter()
+        previous = os.environ.get('JOB_RESULTS')
+        os.environ['JOB_RESULTS'] = 'fmt=success clippy=success test=success'
+        stdout = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(stdout):
+                code = mod.main(
+                    [
+                        '--prefix',
+                        'CI scheduled',
+                        '--run-id',
+                        '46761676057',
+                        '--repo',
+                        'SebTardif/MiniBuildRust',
+                        '--dry-run',
+                    ]
+                )
+        finally:
+            if previous is None:
+                os.environ.pop('JOB_RESULTS', None)
+            else:
+                os.environ['JOB_RESULTS'] = previous
+        self.assertEqual(code, 0, stdout.getvalue())
+        text = stdout.getvalue()
+        self.assertIn('OK: decision noop', text)
+        payload = json.loads(text.strip().splitlines()[-2])
+        self.assertEqual(payload['action'], 'noop')
 
 
 if __name__ == '__main__':
