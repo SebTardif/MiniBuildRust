@@ -233,11 +233,11 @@ fn parse_into(
                 .ok_or_else(|| format!("line {line_num}: indented line outside of a rule block"))?;
 
             if let Some(rest) = line.strip_prefix("deps ") {
-                rule.deps = split_list(rest);
+                extend_unique(&mut rule.deps, split_list(rest));
             } else if let Some(rest) = line.strip_prefix("inputs ") {
-                rule.inputs = split_list(rest);
+                extend_unique(&mut rule.inputs, split_list(rest));
             } else if let Some(rest) = line.strip_prefix("outputs ") {
-                rule.outputs = split_list(rest);
+                extend_unique(&mut rule.outputs, split_list(rest));
             } else if let Some(rest) = line.strip_prefix("env ") {
                 let (k, v) = parse_kv(rest, line_num)?;
                 rule.env.insert(k, v);
@@ -246,7 +246,16 @@ fn parse_into(
             } else if let Some(rest) = line.strip_prefix("description ") {
                 rule.description = rest.trim().to_string();
             } else if let Some(rest) = line.strip_prefix("phony ") {
-                rule.phony = rest.trim().eq_ignore_ascii_case("true");
+                let value = rest.trim();
+                if value.eq_ignore_ascii_case("true") {
+                    rule.phony = true;
+                } else if value.eq_ignore_ascii_case("false") {
+                    rule.phony = false;
+                } else {
+                    return Err(format!(
+                        "line {line_num}: phony must be true or false, got: {value}"
+                    ));
+                }
             } else {
                 let token = line.split_whitespace().next().unwrap_or(line);
                 const INNER: &[&str] = &[
@@ -386,6 +395,16 @@ fn split_list(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Append names that are not already present. A duplicate edge would
+/// raise `in_degree` twice and the build can hang.
+fn extend_unique(dst: &mut Vec<String>, extra: Vec<String>) {
+    for name in extra {
+        if !dst.contains(&name) {
+            dst.push(name);
+        }
+    }
+}
+
 /// Expand `$VAR` and `${VAR}` references in a string using the given env map.
 pub fn expand_vars(s: &str, env: &HashMap<String, String>) -> String {
     let mut result = String::with_capacity(s.len());
@@ -404,11 +423,16 @@ pub fn expand_vars(s: &str, env: &HashMap<String, String>) -> String {
                     continue;
                 }
             }
-            // $VAR form
+            // $VAR form. Scan Unicode scalar values so a name like `café`
+            // is consumed whole. Stop at `-` and any other non-name char.
             let start = i + 1;
             let mut end = start;
-            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-                end += 1;
+            for ch in s[start..].chars() {
+                if ch.is_alphanumeric() || ch == '_' {
+                    end += ch.len_utf8();
+                } else {
+                    break;
+                }
             }
             if end > start {
                 let var_name = &s[start..end];
@@ -801,5 +825,73 @@ rule link
         );
         assert!(!err.contains("cannot include"), "got: {err}");
         assert!(!err.contains("cannot read"), "got: {err}");
+    }
+
+    #[test]
+    fn test_bugfix_parser_repeated_deps() {
+        let input = "\
+rule top
+  deps a b
+  deps b c
+  run echo top
+rule a
+  run echo a
+rule b
+  run echo b
+rule c
+  run echo c
+";
+        let bf = parse(input).unwrap();
+        assert_eq!(bf.rules["top"].deps, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn test_bugfix_parser_repeated_inputs() {
+        let input = "\
+rule compile
+  inputs a.c
+  inputs b.c
+  run echo compile
+";
+        let bf = parse(input).unwrap();
+        assert_eq!(bf.rules["compile"].inputs, vec!["a.c", "b.c"]);
+    }
+
+    #[test]
+    fn test_bugfix_parser_expand_cafe() {
+        let mut env = HashMap::new();
+        env.insert("caf\u{00e9}".to_string(), "hi".to_string());
+        assert_eq!(expand_vars("$caf\u{00e9}", &env), "hi");
+    }
+
+    #[test]
+    fn test_bugfix_parser_expand_cafe_missing() {
+        let env = HashMap::new();
+        assert_eq!(expand_vars("$caf\u{00e9}", &env), "");
+    }
+
+    #[test]
+    fn test_bugfix_parser_expand_cafe_hyphen() {
+        let mut env = HashMap::new();
+        env.insert("caf\u{00e9}".to_string(), "hi".to_string());
+        assert_eq!(expand_vars("$caf\u{00e9}-x", &env), "hi-x");
+    }
+
+    #[test]
+    fn test_bugfix_parser_phony_yes() {
+        let err = parse("rule a\n  phony yes\n  run echo a\n").unwrap_err();
+        assert!(err.contains("true") && err.contains("false"), "got: {err}");
+    }
+
+    #[test]
+    fn test_bugfix_parser_phony_true() {
+        let bf = parse("rule a\n  phony true\n  run echo a\n").unwrap();
+        assert!(bf.rules["a"].phony);
+    }
+
+    #[test]
+    fn test_bugfix_parser_phony_false() {
+        let bf = parse("rule a\n  phony FALSE\n  run echo a\n").unwrap();
+        assert!(!bf.rules["a"].phony);
     }
 }
