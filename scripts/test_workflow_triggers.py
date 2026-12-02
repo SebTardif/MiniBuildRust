@@ -84,6 +84,8 @@ class WorkflowTriggerTests(unittest.TestCase):
     def test_security_has_no_path_filter(self) -> None:
         text = (WORKFLOWS / "security.yml").read_text(encoding="utf-8")
         on_block = _on_block(text)
+        self.assertIn("push:", on_block)
+        self.assertIn("branches: [master]", on_block)
         self.assertIn("pull_request:", on_block)
         self.assertIn("merge_group:", on_block)
         self.assertNotIn("paths:", on_block)
