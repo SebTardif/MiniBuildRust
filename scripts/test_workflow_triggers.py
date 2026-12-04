@@ -211,6 +211,33 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIn("test_check_dco.py", ci)
         self.assertIn("test_publish_homebrew_formula.py", ci)
 
+    def test_workflow_sanity_pins_shellcheck_and_actionlint(self) -> None:
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        job = ci.split("name: Workflow sanity", 1)[1].split("\n  report-failure:", 1)[0]
+        self.assertNotIn("rhysd/actionlint@", job)
+        self.assertNotIn("shellcheck-alpine", job)
+        self.assertNotIn("golang:latest", job)
+        self.assertIn('SHELLCHECK_VERSION: "0.12.0"', job)
+        self.assertIn(
+            "shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz",
+            job,
+        )
+        self.assertIn(
+            "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754",
+            job,
+        )
+        self.assertIn('ACTIONLINT_VERSION: "1.7.12"', job)
+        self.assertIn(
+            "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz",
+            job,
+        )
+        self.assertIn(
+            "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
+            job,
+        )
+        self.assertEqual(job.count("sha256sum -c -"), 2)
+        self.assertIn('actionlint -shellcheck "${SHELLCHECK_BIN}"', job)
+
     def test_sha_pin_check_does_not_pipe_into_grep(self) -> None:
         script = _sha_pin_script()
         self.assertNotIn(
