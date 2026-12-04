@@ -3,12 +3,85 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def _sha_pin_script() -> str:
+    text = (WORKFLOWS / "dependabot-auto-merge.yml").read_text(encoding="utf-8")
+    chunk = text.split("id: sha-pin", 1)[1]
+    body = chunk.split("run: |", 1)[1].split("\n      - name:", 1)[0]
+    lines = body.splitlines()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    indent = len(lines[0]) - len(lines[0].lstrip())
+    script = "\n".join(line[indent:] if line.strip() else "" for line in lines)
+    return script + "\n"
+
+
+def _bash_path(path: Path) -> str:
+    if os.name != "nt":
+        return str(path)
+    resolved = path.resolve()
+    drive = resolved.drive[0].lower()
+    tail = str(resolved)[2:].replace("\\", "/")
+    return f"/mnt/{drive}{tail}"
+
+
+def _sha_pin_result(prev: str, deps: str) -> str:
+    script = _sha_pin_script()
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        script_path = directory / "pin.sh"
+        output_path = directory / "github_output"
+        prev_path = directory / "prev"
+        deps_path = directory / "deps"
+        wrapper_path = directory / "run.sh"
+        script_path.write_text(script, encoding="utf-8", newline="\n")
+        prev_path.write_text(prev, encoding="utf-8", newline="\n")
+        deps_path.write_text(deps, encoding="utf-8", newline="\n")
+        output_path.write_bytes(b"")
+        # Read inputs from files. WSL drops empty environment variables and
+        # ignores arguments after bash -c.
+        wrapper = (
+            "if ! command -v jq >/dev/null 2>&1; then\n"
+            "  jq() { command jq.exe \"$@\"; }\n"
+            "fi\n"
+            "PREV=$(cat "
+            + _bash_path(prev_path)
+            + ")\nDEPS=$(cat "
+            + _bash_path(deps_path)
+            + ")\nexport PREV DEPS\nGITHUB_OUTPUT="
+            + _bash_path(output_path)
+            + "\nexport GITHUB_OUTPUT\n. "
+            + _bash_path(script_path)
+            + "\n"
+        )
+        wrapper_path.write_text(wrapper, encoding="utf-8", newline="\n")
+        proc = subprocess.run(
+            ["bash", _bash_path(wrapper_path)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise AssertionError(
+                f"sha pin script failed ({proc.returncode}): {proc.stderr}"
+            )
+        written = output_path.read_text(encoding="utf-8").strip()
+        if not written.startswith("sha="):
+            raise AssertionError(f"unexpected output: {written!r}")
+        return written.split("=", 1)[1]
 
 
 def _on_block(text: str) -> str:
@@ -137,6 +210,37 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIn("scripts/report-scheduled-failure.py", ci)
         self.assertIn("test_check_dco.py", ci)
         self.assertIn("test_publish_homebrew_formula.py", ci)
+
+    def test_sha_pin_check_does_not_pipe_into_grep(self) -> None:
+        script = _sha_pin_script()
+        self.assertNotIn(
+            "| grep",
+            script,
+            "piping into grep -q under pipefail trips shellcheck SC2337",
+        )
+        self.assertIn("grep -Eq '^[0-9a-f]{40}$' <<< \"$PREV\"", script)
+
+    def test_sha_pin_script_classifies_versions(self) -> None:
+        sha = "a" * 40
+        self.assertEqual(_sha_pin_result("1.2.3", ""), "false")
+        self.assertEqual(_sha_pin_result(sha, ""), "true")
+        self.assertEqual(_sha_pin_result("", ""), "false")
+        self.assertEqual(_sha_pin_result("1.2.3", "null"), "false")
+        self.assertEqual(
+            _sha_pin_result("1.2.3", json.dumps([{"prevVersion": sha}])),
+            "true",
+        )
+        self.assertEqual(
+            _sha_pin_result(
+                sha,
+                json.dumps([{"prevVersion": sha}, {"prevVersion": "1.2.3"}]),
+            ),
+            "false",
+        )
+        self.assertEqual(
+            _sha_pin_result(sha, json.dumps([{"prevVersion": "2.0.0"}])),
+            "false",
+        )
 
     def test_homebrew_formula_publishes_only_after_a_release(self) -> None:
         release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
