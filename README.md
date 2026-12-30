@@ -51,6 +51,7 @@ Options:
   --clean             Remove the build cache and rebuild everything
   --dry-run, -n       Print what would be executed without running anything
   --json              Write dry-run plan as JSON to stdout (requires --dry-run)
+  --list              Print every rule name without executing
   --verbose, -v       Show detailed execution info
   --version, -V       Show version
   --help, -h          Show help
@@ -70,6 +71,9 @@ minibuild --dry-run
 
 # Machine-readable dry-run plan
 minibuild --dry-run --json
+
+# List every rule name without executing
+minibuild --list
 
 # Clean cache and rebuild the default target
 minibuild --clean

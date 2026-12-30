@@ -75,6 +75,7 @@ mod tests {
             "--dry-run",
             "-n",
             "--json",
+            "--list",
             "--verbose",
             "-v",
             "--version",

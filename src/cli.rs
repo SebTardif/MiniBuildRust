@@ -9,6 +9,7 @@ pub struct CliArgs {
     pub dry_run: bool,
     pub verbose: bool,
     pub json: bool,
+    pub list: bool,
 }
 
 impl Default for CliArgs {
@@ -24,6 +25,7 @@ impl Default for CliArgs {
             dry_run: false,
             verbose: false,
             json: false,
+            list: false,
         }
     }
 }
@@ -64,6 +66,7 @@ pub fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
             "--clean" => cli.clean = true,
             "--dry-run" | "-n" => cli.dry_run = true,
             "--json" => cli.json = true,
+            "--list" => cli.list = true,
             "--verbose" | "-v" => cli.verbose = true,
             "--version" | "-V" => {
                 return Ok(ParseOutcome::Info(format!(
@@ -87,6 +90,7 @@ pub fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
                     "--dry-run",
                     "-n",
                     "--json",
+                    "--list",
                     "--verbose",
                     "-v",
                     "--version",
@@ -108,6 +112,9 @@ pub fn parse_args(args: &[String]) -> Result<ParseOutcome, String> {
             }
         }
         i += 1;
+    }
+    if cli.list && cli.json {
+        return Err("--list cannot be used with --json".to_string());
     }
     if cli.json && !cli.dry_run {
         return Err("--json requires --dry-run".to_string());
@@ -137,6 +144,7 @@ fn usage() -> String {
        --clean             Remove the build cache and rebuild everything\n  \
        --dry-run, -n       Print what would be executed without running anything\n  \
        --json              Write dry-run plan as JSON to stdout (requires --dry-run)\n  \
+       --list              Print every rule name without executing\n  \
        --verbose, -v       Show detailed execution info\n  \
        --version, -V       Show version\n  \
        --help, -h          Show help"
@@ -162,6 +170,7 @@ mod tests {
         assert_eq!(cli.file, "Buildfile");
         assert!(cli.jobs >= 1);
         assert!(cli.target.is_none());
+        assert!(!cli.list);
     }
 
     #[test]
@@ -224,6 +233,7 @@ mod tests {
                 assert!(msg.contains(
                     "--json              Write dry-run plan as JSON to stdout (requires --dry-run)"
                 ));
+                assert!(msg.contains("--list              Print every rule name without executing"));
                 assert!(msg.contains("--verbose, -v       Show detailed execution info"));
                 assert!(msg.contains("--version, -V       Show version"));
                 assert!(msg.contains("--help, -h          Show help"));
@@ -295,6 +305,47 @@ mod tests {
             .collect();
         let err = parse_args(&args).unwrap_err();
         assert!(err.contains("unexpected argument"));
+    }
+
+    #[test]
+    fn test_list_flag() {
+        let args: Vec<String> = vec!["--list"].into_iter().map(String::from).collect();
+        let cli = unwrap_run(parse_args(&args));
+        assert!(cli.list);
+        assert!(!cli.json);
+        assert!(!cli.dry_run);
+    }
+
+    #[test]
+    fn test_list_with_file() {
+        let args: Vec<String> = vec!["--file", "other.mb", "--list"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let cli = unwrap_run(parse_args(&args));
+        assert!(cli.list);
+        assert_eq!(cli.file, "other.mb");
+    }
+
+    #[test]
+    fn test_usage_contains_list() {
+        assert!(usage().contains("--list              Print every rule name without executing"));
+    }
+
+    #[test]
+    fn test_list_cannot_be_used_with_json() {
+        for args in [
+            vec!["--list", "--json"],
+            vec!["--json", "--list"],
+            vec!["--list", "--json", "--dry-run"],
+        ] {
+            let args: Vec<String> = args.into_iter().map(String::from).collect();
+            let err = parse_args(&args).unwrap_err();
+            assert!(
+                err.contains("--list cannot be used with --json"),
+                "got: {err}"
+            );
+        }
     }
 
     #[test]
