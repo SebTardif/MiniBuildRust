@@ -28,7 +28,7 @@ pub fn build_graph(bf: &BuildFile) -> Result<BuildGraph, String> {
         for dep in &rule.deps {
             if !rule_names.contains(dep.as_str()) {
                 let names: Vec<&str> = bf.rules.keys().map(String::as_str).collect();
-                return Err(crate::suggest::with_hint(
+                return Err(not_defined_error(
                     &format!("rule '{name}' depends on '{dep}', which is not defined"),
                     dep,
                     &names,
@@ -117,7 +117,7 @@ fn detect_cycle(graph: &BuildGraph) -> Result<(), String> {
 pub fn reachable_from(target: &str, graph: &BuildGraph) -> Result<HashSet<String>, String> {
     if !graph.deps.contains_key(target) {
         let names: Vec<&str> = graph.nodes.iter().map(String::as_str).collect();
-        return Err(crate::suggest::with_hint(
+        return Err(not_defined_error(
             &format!("target '{target}' is not defined"),
             target,
             &names,
@@ -198,6 +198,18 @@ pub fn topological_sort(graph: &BuildGraph, subset: &HashSet<String>) -> Vec<Str
     order
 }
 
+/// Unknown-name error with a sorted `(available: ...)` list, plus did-you-mean.
+fn not_defined_error(base: &str, got: &str, names: &[&str]) -> String {
+    let mut sorted: Vec<&str> = names.to_vec();
+    sorted.sort_unstable();
+    let base = if sorted.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base} (available: {})", sorted.join(", "))
+    };
+    crate::suggest::with_hint(&base, got, names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,7 +251,10 @@ mod tests {
         let bf = make_buildfile("rule a\n  deps ghost\n  run echo a\n");
         let result = build_graph(&bf);
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("not defined"));
+        let err = result.unwrap_err();
+        assert!(err.contains("not defined"), "got: {err}");
+        assert!(err.contains("available:"), "got: {err}");
+        assert!(err.contains("a"), "got: {err}");
     }
 
     #[test]
@@ -248,6 +263,7 @@ mod tests {
             make_buildfile("rule greet\n  run echo hi\nrule all\n  deps greett\n  run echo all\n");
         let err = build_graph(&bf).unwrap_err();
         assert!(err.contains("not defined"), "got: {err}");
+        assert!(err.contains("available:"), "got: {err}");
         assert!(err.contains("did you mean `greet`"), "got: {err}");
     }
 
@@ -303,7 +319,9 @@ rule e\n  run echo e\n",
     fn test_reachable_from_unknown() {
         let bf = make_buildfile("rule a\n  run echo a\n");
         let g = build_graph(&bf).unwrap();
-        assert!(reachable_from("ghost", &g).is_err());
+        let err = reachable_from("ghost", &g).unwrap_err();
+        assert!(err.contains("not defined"), "got: {err}");
+        assert!(err.contains("available: a"), "got: {err}");
     }
 
     #[test]
@@ -312,6 +330,16 @@ rule e\n  run echo e\n",
         let g = build_graph(&bf).unwrap();
         let err = reachable_from("greeet", &g).unwrap_err();
         assert!(err.contains("not defined"), "got: {err}");
+        assert!(err.contains("available: greet"), "got: {err}");
         assert!(err.contains("did you mean `greet`"), "got: {err}");
+    }
+
+    #[test]
+    fn test_reachable_from_unknown_lists_available_sorted() {
+        let bf = make_buildfile("rule zeta\n  run echo z\nrule alpha\n  run echo a\n");
+        let g = build_graph(&bf).unwrap();
+        let err = reachable_from("ghost", &g).unwrap_err();
+        assert!(err.contains("not defined"), "got: {err}");
+        assert!(err.contains("available: alpha, zeta"), "got: {err}");
     }
 }

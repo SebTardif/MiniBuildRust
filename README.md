@@ -29,6 +29,7 @@ cargo run
 
 # Or use the binary directly
 ./target/release/minibuild
+target\release\minibuild.exe
 ```
 
 The published binary is also on Homebrew:
@@ -62,7 +63,7 @@ Options:
 minibuild
 
 # Build a specific target with 4 parallel jobs
-minibuild --jobs 4 compile
+minibuild --jobs 4 greet
 
 # See what would run without executing
 minibuild --dry-run
@@ -76,13 +77,13 @@ minibuild --clean
 # Clean cached state and rebuild a specific target
 minibuild --clean all
 
-# Use a different build file
-minibuild --file build.mb deploy
+# Use an explicit build file path (default is Buildfile)
+minibuild --file Buildfile greet
 ```
 
 ## Buildfile Format
 
-Buildfiles use a simple indentation-based DSL:
+Buildfiles use a simple indentation-based DSL. The block below is a format sample, not a file you can run from this repo. The shipped `Buildfile` defines `all`, `greet`, `compute`, and `setup`; it does not define `compile` or `link`.
 
 ```
 # Global environment variables

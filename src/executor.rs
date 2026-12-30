@@ -380,7 +380,7 @@ fn execute_rule(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("failed to spawn '{}': {}", cmd, e))?;
+            .map_err(|e| spawn_error_message(&cmd, &e))?;
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -418,6 +418,17 @@ fn execute_rule(
     }
 
     Ok(())
+}
+
+/// Map a `Command::new("sh")` spawn failure. NotFound names the `sh -c` contract.
+fn spawn_error_message(recipe: &str, err: &std::io::Error) -> String {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        format!(
+            "failed to spawn sh for '{recipe}': minibuild runs each run line with sh -c and a POSIX shell named sh must be on PATH ({err})"
+        )
+    } else {
+        format!("failed to spawn sh for '{recipe}': {err}")
+    }
 }
 
 #[cfg(test)]
@@ -729,5 +740,26 @@ rule leaf
         assert!(json.contains("a\\\"b\\\\c"), "got: {json}");
         assert!(json.contains("\\n"), "got: {json}");
         assert!(json.contains("\\t"), "got: {json}");
+    }
+
+    #[test]
+    fn test_spawn_error_not_found_names_sh() {
+        let err = std::io::Error::new(std::io::ErrorKind::NotFound, "entity not found");
+        let msg = spawn_error_message("echo hello", &err);
+        assert!(msg.contains("sh -c"), "got: {msg}");
+        assert!(msg.contains("PATH"), "got: {msg}");
+        assert!(msg.contains("POSIX shell named sh"), "got: {msg}");
+        assert!(msg.contains("echo hello"), "got: {msg}");
+    }
+
+    #[test]
+    fn test_spawn_error_other_io() {
+        let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let msg = spawn_error_message("echo hello", &err);
+        assert!(msg.contains("failed to spawn sh"), "got: {msg}");
+        assert!(msg.contains("echo hello"), "got: {msg}");
+        assert!(msg.contains("denied"), "got: {msg}");
+        assert!(!msg.contains("sh -c"), "got: {msg}");
+        assert!(!msg.contains("must be on PATH"), "got: {msg}");
     }
 }
