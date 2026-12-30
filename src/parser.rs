@@ -859,10 +859,36 @@ rule compile
     }
 
     #[test]
+    fn test_bugfix_parser_repeated_outputs() {
+        let input = "\
+rule compile
+  outputs a.o b.o
+  outputs b.o c.o
+  run echo compile
+";
+        let bf = parse(input).unwrap();
+        assert_eq!(bf.rules["compile"].outputs, vec!["a.o", "b.o", "c.o"]);
+    }
+
+    #[test]
     fn test_bugfix_parser_expand_cafe() {
         let mut env = HashMap::new();
         env.insert("caf\u{00e9}".to_string(), "hi".to_string());
         assert_eq!(expand_vars("$caf\u{00e9}", &env), "hi");
+    }
+
+    #[test]
+    fn test_bugfix_parser_parse_cafe_env() {
+        let input = "env caf\u{00e9} = hi\nrule t\n  run echo $caf\u{00e9}\n";
+        let bf = parse(input).unwrap();
+        assert_eq!(
+            bf.global_env.get("caf\u{00e9}").map(String::as_str),
+            Some("hi")
+        );
+        assert_eq!(
+            expand_vars(&bf.rules["t"].commands[0], &bf.global_env),
+            "echo hi"
+        );
     }
 
     #[test]
