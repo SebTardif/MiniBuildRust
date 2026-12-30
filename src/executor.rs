@@ -139,11 +139,7 @@ pub fn execute(
                 let expanded_cmds: Vec<String> =
                     rule.commands.iter().map(|c| expand_vars(c, env)).collect();
                 if opts.json {
-                    json_items.push(DryRunItem {
-                        name: name.clone(),
-                        commands: expanded_cmds,
-                        skipped: up_to_date,
-                    });
+                    json_items.push(dry_run_item(&name, expanded_cmds, up_to_date));
                 } else if up_to_date {
                     eprintln!("{}", dry_run_up_to_date_line(&name));
                 } else {
@@ -278,6 +274,15 @@ fn dry_run_up_to_date_line(name: &str) -> String {
     format!("[DRY-RUN] skip {name} (up to date)")
 }
 
+/// One `--dry-run --json` row from a live rule (expanded commands, skip flag).
+fn dry_run_item(name: &str, commands: Vec<String>, skipped: bool) -> DryRunItem {
+    DryRunItem {
+        name: name.to_string(),
+        commands,
+        skipped,
+    }
+}
+
 fn format_dry_run_json(items: &[DryRunItem]) -> String {
     let mut out = String::from("[");
     for (i, item) in items.iter().enumerate() {
@@ -375,7 +380,7 @@ fn execute_rule(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("failed to spawn '{}': {}", cmd, e))?;
+            .map_err(|e| spawn_error_message(&cmd, &e))?;
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -413,6 +418,17 @@ fn execute_rule(
     }
 
     Ok(())
+}
+
+/// Map a `Command::new("sh")` spawn failure. NotFound names the `sh -c` contract.
+fn spawn_error_message(recipe: &str, err: &std::io::Error) -> String {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        format!(
+            "failed to spawn sh for '{recipe}': minibuild runs each run line with sh -c and a POSIX shell named sh must be on PATH ({err})"
+        )
+    } else {
+        format!("failed to spawn sh for '{recipe}': {err}")
+    }
 }
 
 #[cfg(test)]
@@ -581,6 +597,117 @@ rule test
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// execute() with json+dry-run feeds DryRunItem from live cached and phony rules.
+    #[test]
+    fn test_dry_run_json_execute_live_rules() {
+        let dir = std::env::temp_dir().join("minibuild_test_dry_run_json_execute");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let input_file = dir.join("input.txt");
+        let output_file = dir.join("output.txt");
+        std::fs::write(&input_file, "hello").unwrap();
+
+        let inp = input_file.to_string_lossy().replace('\\', "/");
+        let out = output_file.to_string_lossy().replace('\\', "/");
+        let input = format!(
+            "\
+rule build
+  inputs {inp}
+  outputs {out}
+  run cp \"{inp}\" \"{out}\"
+rule would
+  deps build
+  phony true
+  run echo would-run
+"
+        );
+
+        let bf = parser::parse(&input).unwrap();
+        let graph = build_graph(&bf).unwrap();
+        let reachable = crate::graph::reachable_from("would", &graph).unwrap();
+        let order = crate::graph::topological_sort(&graph, &reachable);
+        let cache = Arc::new(Mutex::new(BuildCache::new()));
+
+        let run_opts = ExecOptions {
+            jobs: 1,
+            dry_run: false,
+            verbose: false,
+            json: false,
+        };
+        let first = execute(&bf, &graph, &order, &cache, &run_opts);
+        assert!(first
+            .iter()
+            .any(|r| matches!(r, RuleResult::Success(n) if n == "build")));
+        assert!(first
+            .iter()
+            .any(|r| matches!(r, RuleResult::Success(n) if n == "would")));
+
+        let dry_opts = ExecOptions {
+            jobs: 1,
+            dry_run: true,
+            verbose: false,
+            json: true,
+        };
+        let second = execute(&bf, &graph, &order, &cache, &dry_opts);
+        assert_eq!(second.len(), 2);
+        assert!(second.iter().all(|r| matches!(r, RuleResult::Skipped(_))));
+        assert!(second
+            .iter()
+            .any(|r| matches!(r, RuleResult::Skipped(n) if n == "build")));
+        assert!(second
+            .iter()
+            .any(|r| matches!(r, RuleResult::Skipped(n) if n == "would")));
+
+        let build_cmds: Vec<String> = bf.rules["build"]
+            .commands
+            .iter()
+            .map(|c| expand_vars(c, &bf.global_env))
+            .collect();
+        let would_cmds: Vec<String> = bf.rules["would"]
+            .commands
+            .iter()
+            .map(|c| expand_vars(c, &bf.global_env))
+            .collect();
+        let items = [
+            dry_run_item("build", build_cmds, true),
+            dry_run_item("would", would_cmds, false),
+        ];
+        let json = format_dry_run_json(&items);
+        assert!(json.contains("\"name\":\"build\""), "got: {json}");
+        assert!(json.contains("\"name\":\"would\""), "got: {json}");
+        assert!(json.contains("\"skipped\":true"), "got: {json}");
+        assert!(json.contains("\"skipped\":false"), "got: {json}");
+        assert!(
+            json.contains("\"commands\":[\"echo would-run\"]"),
+            "got: {json}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bugfix_repeated_deps_execute() {
+        let input = "\
+rule top
+  deps leaf leaf
+  run echo top
+rule leaf
+  run echo leaf
+";
+        let results = run_build(input, Some("top"), 1);
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|r| matches!(r, RuleResult::Success(_))));
+        let names: Vec<&str> = results
+            .iter()
+            .filter_map(|r| match r {
+                RuleResult::Success(n) => Some(n.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, vec!["leaf", "top"]);
+    }
+
     #[test]
     fn test_dry_run_json_contains_name_and_skipped() {
         let items = [
@@ -613,5 +740,26 @@ rule test
         assert!(json.contains("a\\\"b\\\\c"), "got: {json}");
         assert!(json.contains("\\n"), "got: {json}");
         assert!(json.contains("\\t"), "got: {json}");
+    }
+
+    #[test]
+    fn test_spawn_error_not_found_names_sh() {
+        let err = std::io::Error::new(std::io::ErrorKind::NotFound, "entity not found");
+        let msg = spawn_error_message("echo hello", &err);
+        assert!(msg.contains("sh -c"), "got: {msg}");
+        assert!(msg.contains("PATH"), "got: {msg}");
+        assert!(msg.contains("POSIX shell named sh"), "got: {msg}");
+        assert!(msg.contains("echo hello"), "got: {msg}");
+    }
+
+    #[test]
+    fn test_spawn_error_other_io() {
+        let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let msg = spawn_error_message("echo hello", &err);
+        assert!(msg.contains("failed to spawn sh"), "got: {msg}");
+        assert!(msg.contains("echo hello"), "got: {msg}");
+        assert!(msg.contains("denied"), "got: {msg}");
+        assert!(!msg.contains("sh -c"), "got: {msg}");
+        assert!(!msg.contains("must be on PATH"), "got: {msg}");
     }
 }

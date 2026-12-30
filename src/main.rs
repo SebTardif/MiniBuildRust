@@ -44,6 +44,13 @@ fn main() {
         }
     };
 
+    if cli.list {
+        for name in list_rule_names(&bf) {
+            println!("{name}");
+        }
+        return;
+    }
+
     // Determine target
     let target = cli
         .target
@@ -132,6 +139,13 @@ fn apply_clean(clean: bool, dry_run: bool, dir: &Path) -> Result<bool, String> {
     }
     cache::BuildCache::clean(dir).map_err(|e| format!("failed to clean cache: {e}"))?;
     Ok(true)
+}
+
+/// Sorted rule names from a parsed Buildfile. `--list` prints these and exits.
+fn list_rule_names(bf: &parser::BuildFile) -> Vec<String> {
+    let mut names: Vec<String> = bf.rules.keys().cloned().collect();
+    names.sort();
+    names
 }
 
 fn missing_target_message(rule_names: &[&str]) -> String {
@@ -432,6 +446,26 @@ rule bad_branch
         assert!(matches!(&results4[0], RuleResult::Skipped(_)));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_list_rule_names_matches_parse_keys() {
+        let input = "\
+rule zebra
+  run echo z
+
+rule apple
+  run echo a
+
+rule middle
+  run echo m
+";
+        let bf = parser::parse(input).unwrap();
+        let listed = super::list_rule_names(&bf);
+        let mut keys: Vec<String> = bf.rules.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(listed, keys);
+        assert_eq!(listed, vec!["apple", "middle", "zebra"]);
     }
 
     #[test]

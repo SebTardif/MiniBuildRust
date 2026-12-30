@@ -29,6 +29,7 @@ cargo run
 
 # Or use the binary directly
 ./target/release/minibuild
+target\release\minibuild.exe
 ```
 
 The published binary is also on Homebrew:
@@ -50,6 +51,7 @@ Options:
   --clean             Remove the build cache and rebuild everything
   --dry-run, -n       Print what would be executed without running anything
   --json              Write dry-run plan as JSON to stdout (requires --dry-run)
+  --list              Print every rule name without executing
   --verbose, -v       Show detailed execution info
   --version, -V       Show version
   --help, -h          Show help
@@ -62,7 +64,7 @@ Options:
 minibuild
 
 # Build a specific target with 4 parallel jobs
-minibuild --jobs 4 compile
+minibuild --jobs 4 greet
 
 # See what would run without executing
 minibuild --dry-run
@@ -70,19 +72,22 @@ minibuild --dry-run
 # Machine-readable dry-run plan
 minibuild --dry-run --json
 
+# List every rule name without executing
+minibuild --list
+
 # Clean cache and rebuild the default target
 minibuild --clean
 
 # Clean cached state and rebuild a specific target
 minibuild --clean all
 
-# Use a different build file
-minibuild --file build.mb deploy
+# Use an explicit build file path (default is Buildfile)
+minibuild --file Buildfile greet
 ```
 
 ## Buildfile Format
 
-Buildfiles use a simple indentation-based DSL:
+Buildfiles use a simple indentation-based DSL. The block below is a format sample, not a file you can run from this repo. The shipped `Buildfile` defines `all`, `greet`, `compute`, and `setup`; it does not define `compile` or `link`.
 
 ```
 # Global environment variables
